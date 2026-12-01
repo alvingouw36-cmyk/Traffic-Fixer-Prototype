@@ -1,0 +1,631 @@
+<title>Traffic Fixer</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Inter:wght@400;500;600&display=swap">
+<style>
+  /* Layout: trip form and routes on the left, schematic map and alerts on the right; stacks to one column on phones. */
+  :root {
+    --bg: #f3f3f1;
+    --surface: #fbfbf9;
+    --ink: #101010;
+    --muted: #62625d;
+    --line: #dcdcd6;
+    --soft: #ebebe7;
+    --route: #1c5fd1;
+    --route-bg: #e8effc;
+    --closed: #cf2f28;
+    --closed-bg: #fbeae8;
+    --lane: #b86e00;
+    --alt: #8b8b84;
+    --ok: #1f7a45;
+    --warn: #8f6200;
+    --heavy: #b3402a;
+    --map-bg: #eceee9;
+    --map-grid: #dfe1db;
+    --map-road: #cdcdc5;
+    --park: #d6e5d1;
+    --river: #cadcea;
+    --font-display: 'DM Serif Display', Georgia, 'Times New Roman', serif;
+    --font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #121413; --surface: #1a1c1b; --ink: #f1f1ee; --muted: #a4a49d; --line: #34362f; --soft: #232522;
+      --route: #6ea2ff; --route-bg: #172338; --closed: #ff6b5f; --closed-bg: #3a1b18; --lane: #f0a73a; --alt: #8a8a83;
+      --ok: #55c585; --warn: #e0b04a; --heavy: #ff8a72;
+      --map-bg: #181b19; --map-grid: #222622; --map-road: #3b3e39; --park: #1e2b20; --river: #1a2a37;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #121413; --surface: #1a1c1b; --ink: #f1f1ee; --muted: #a4a49d; --line: #34362f; --soft: #232522;
+    --route: #6ea2ff; --route-bg: #172338; --closed: #ff6b5f; --closed-bg: #3a1b18; --lane: #f0a73a; --alt: #8a8a83;
+    --ok: #55c585; --warn: #e0b04a; --heavy: #ff8a72;
+    --map-bg: #181b19; --map-grid: #222622; --map-road: #3b3e39; --park: #1e2b20; --river: #1a2a37;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-body);
+    font-size: 15px;
+    line-height: 1.5;
+    padding-block: 32px 56px;
+    padding-left: max(16px, env(safe-area-inset-left, 0px));
+    padding-right: max(16px, env(safe-area-inset-right, 0px));
+  }
+  .wrap { max-width: 1160px; margin: 0 auto; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  :focus-visible { outline: 2px solid var(--route); outline-offset: 2px; }
+
+  /* masthead */
+  .mast { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px 24px; flex-wrap: wrap; margin-bottom: 28px; }
+  .dash { width: 44px; height: 5px; background: var(--ink); margin-bottom: 16px; }
+  h1 { font-family: var(--font-display); font-weight: 400; font-size: clamp(2.6rem, 7vw, 4rem); line-height: 1; letter-spacing: -0.01em; margin: 0; text-wrap: balance; }
+  .sub { color: var(--muted); margin: 12px 0 0; max-width: 48ch; text-wrap: pretty; }
+  .proto { font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; background: var(--surface); }
+
+  /* layout */
+  .layout { display: flex; flex-direction: column; gap: 16px; }
+  .col { display: contents; }
+  .f { order: 1; } .b { order: 2; } .m { order: 3; } .r { order: 4; } .a { order: 5; } .x { order: 6; }
+  @media (min-width: 960px) {
+    .layout { display: grid; grid-template-columns: minmax(0, 390px) minmax(0, 1fr); gap: 20px; align-items: start; }
+    .col { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  }
+
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 18px; min-width: 0; }
+  h2 { font-family: var(--font-display); font-weight: 400; font-size: 1.5rem; line-height: 1.15; margin: 0 0 12px; text-wrap: balance; }
+  .eyebrow { font-size: 12px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted); margin: 0 0 8px; }
+  .note { color: var(--muted); font-size: 13px; margin: 12px 0 0; }
+
+  /* trip form */
+  .pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .field label { display: block; font-size: 12px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--muted); margin-bottom: 4px; }
+  select, textarea {
+    width: 100%; font: inherit; font-size: 16px; color: var(--ink); background: var(--bg);
+    border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px;
+  }
+  .swap { justify-self: start; font: inherit; font-size: 13px; font-weight: 500; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; cursor: pointer; }
+  .swap:hover { background: var(--soft); }
+
+  /* banner */
+  .banner { border-radius: 12px; padding: 14px 16px; border: 1px solid var(--line); background: var(--surface); }
+  .banner.alert { background: var(--closed-bg); border-color: var(--closed); }
+  .banner .t { font-weight: 600; margin: 0 0 2px; display: flex; gap: 8px; align-items: flex-start; }
+  .banner .t svg { flex: none; margin-top: 2px; }
+  .banner p { margin: 0; color: var(--muted); font-size: 14px; }
+  .banner.alert p { color: var(--ink); }
+
+  /* route options */
+  .routes { display: flex; flex-direction: column; gap: 10px; }
+  .route {
+    display: block; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer;
+    background: var(--surface); border: 1.5px solid var(--line); border-radius: 12px; padding: 14px 16px;
+  }
+  .route:hover { border-color: var(--alt); }
+  .route[aria-pressed="true"] { border-color: var(--route); background: var(--route-bg); }
+  .route .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .route .nm { font-weight: 600; }
+  .route .tag { font-size: 12px; font-weight: 600; color: var(--route); }
+  .route .time { font-family: var(--font-display); font-size: 2rem; line-height: 1; white-space: nowrap; }
+  .route .time small { font-family: var(--font-body); font-size: 13px; color: var(--muted); margin-left: 3px; }
+  .route .meta { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; margin: 10px 0 0; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .route .why { margin: 10px 0 0; font-size: 14px; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; padding: 2px 9px; border-radius: 999px; border: 1px solid currentColor; white-space: nowrap; }
+  .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .pill.light { color: var(--ok); } .pill.moderate { color: var(--warn); } .pill.heavy { color: var(--heavy); }
+  .empty { color: var(--muted); font-size: 14px; margin: 0; }
+
+  /* map */
+  .maphead { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+  .summary { font-weight: 600; font-variant-numeric: tabular-nums; color: var(--route); background: var(--route-bg); border-radius: 10px; padding: 6px 12px; font-size: 14px; }
+  svg#map { display: block; width: 100%; height: auto; border-radius: 10px; border: 1px solid var(--line); background: var(--map-bg); }
+  .bg { fill: var(--map-bg); }
+  .grid { stroke: var(--map-grid); stroke-width: 2; }
+  .river { fill: none; stroke: var(--river); stroke-width: 26; stroke-linecap: round; }
+  .park { fill: var(--park); }
+  .road { fill: none; stroke: var(--map-road); stroke-width: 9; stroke-linecap: round; }
+  .ov { fill: none; stroke-linecap: round; stroke-linejoin: round; }
+  .ov.alt { stroke: var(--alt); stroke-width: 5; stroke-dasharray: 3 11; }
+  .ov.sel { stroke: var(--route); stroke-width: 10; }
+  .ov.full { stroke: var(--closed); stroke-width: 10; stroke-dasharray: 14 9; }
+  .ov.lane { stroke: var(--lane); stroke-width: 10; stroke-dasharray: 14 9; }
+  .mk-full { fill: var(--closed); stroke: var(--surface); stroke-width: 3; }
+  .mk-lane { fill: var(--lane); stroke: var(--surface); stroke-width: 3; }
+  .mk-bar { fill: #fff; }
+  .mk-bang { fill: #fff; font: 700 24px var(--font-body); text-anchor: middle; }
+  .dot { fill: var(--surface); stroke: var(--ink); stroke-width: 3.5; }
+  .pin { fill: var(--ink); stroke: var(--surface); stroke-width: 3; }
+  .pin-in { fill: var(--surface); }
+  .dest { fill: var(--route); stroke: var(--surface); stroke-width: 5; }
+  .lbl { font: 500 24px var(--font-body); fill: var(--ink); paint-order: stroke; stroke: var(--map-bg); stroke-width: 7px; stroke-linejoin: round; }
+  .lbl.end { font-weight: 700; }
+  .legend { display: flex; flex-wrap: wrap; gap: 8px 18px; margin-top: 12px; font-size: 13px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 8px; }
+  .legend i { display: inline-block; width: 26px; height: 0; border-top: 4px solid; }
+  .legend i.sel { color: var(--route); border-top-width: 5px; }
+  .legend i.alt { color: var(--alt); border-top-style: dotted; }
+  .legend i.full { color: var(--closed); border-top-style: dashed; border-top-width: 5px; }
+  .legend i.lane { color: var(--lane); border-top-style: dashed; border-top-width: 5px; }
+
+  /* alerts */
+  .alist { list-style: none; margin: 0; padding: 0; }
+  .alist li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; padding: 14px 0; border-top: 1px solid var(--line); }
+  .alist li:first-child { border-top: 0; padding-top: 4px; }
+  .alist input[type=checkbox] { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--closed); cursor: pointer; }
+  .alist .road-nm { font-weight: 600; }
+  .alist .stretch { color: var(--muted); font-weight: 400; }
+  .alist .line2 { color: var(--muted); font-size: 14px; margin: 2px 0 0; }
+  .alist .badges { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; margin-top: 8px; font-size: 12px; }
+  .badge { font-weight: 600; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg); white-space: nowrap; }
+  .badge.official { color: var(--ok); border-color: var(--ok); }
+  .badge.citizen { color: var(--warn); border-color: var(--warn); }
+  .badge.trip { color: var(--closed); border-color: var(--closed); }
+  .meter { display: inline-flex; gap: 2px; align-items: center; vertical-align: middle; margin-right: 6px; }
+  .meter i { width: 14px; height: 6px; border-radius: 2px; background: var(--line); }
+  .meter i.on { background: var(--ink); }
+  .rel { color: var(--muted); font-weight: 500; }
+
+  /* extractor */
+  .samples { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
+  .chip { font: inherit; font-size: 13px; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 999px; padding: 4px 12px; cursor: pointer; }
+  .chip:hover { background: var(--soft); }
+  textarea { min-height: 84px; resize: vertical; line-height: 1.45; }
+  .btnrow { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+  .btn { font: inherit; font-weight: 600; font-size: 14px; color: var(--bg); background: var(--ink); border: 1px solid var(--ink); border-radius: 10px; padding: 9px 16px; cursor: pointer; }
+  .btn.ghost { color: var(--ink); background: transparent; border-color: var(--line); }
+  .btn[disabled] { opacity: 0.45; cursor: default; }
+  dl.out { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 14px 0 0; font-size: 14px; }
+  dl.out dt { color: var(--muted); }
+  dl.out dd { margin: 0; font-weight: 500; overflow-wrap: anywhere; }
+  .msg { margin: 10px 0 0; font-size: 14px; color: var(--muted); }
+
+  footer { margin-top: 36px; padding-top: 18px; border-top: 1px solid var(--line); display: grid; gap: 16px 32px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); color: var(--muted); font-size: 13px; }
+  footer h3 { font-size: 12px; font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: var(--ink); margin: 0 0 6px; }
+  footer p { margin: 0; }
+
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+
+<div class="wrap">
+  <header class="mast">
+    <div>
+      <div class="dash"></div>
+      <h1>Traffic Fixer</h1>
+      <p class="sub">Road closure alerts and detours for Jakarta commuters. Pick where you start and where you are going.</p>
+    </div>
+    <span class="proto">Prototype · simulated data</span>
+  </header>
+
+  <main class="layout">
+    <div class="col">
+      <section class="card f" aria-labelledby="h-trip">
+        <h2 id="h-trip">Plan a trip</h2>
+        <div class="pair">
+          <div class="field"><label for="from">From</label><select id="from"></select></div>
+          <div class="field"><label for="to">To</label><select id="to"></select></div>
+          <button type="button" class="swap" id="swap">Swap places</button>
+        </div>
+        <p class="note">Traffic Fixer only uses the two places you pick. It never reads your live location.</p>
+      </section>
+
+      <div class="banner b" id="banner" aria-live="polite"></div>
+
+      <section class="r" aria-labelledby="h-routes">
+        <h2 id="h-routes">Routes</h2>
+        <div class="routes" id="routes"></div>
+      </section>
+    </div>
+
+    <div class="col">
+      <section class="card m" aria-labelledby="h-map">
+        <div class="maphead">
+          <h2 id="h-map" style="margin:0">Map</h2>
+          <div class="summary" id="summary"></div>
+        </div>
+        <svg id="map" viewBox="0 0 1000 620" role="img" aria-label="Schematic map of Jakarta roads"></svg>
+        <div class="legend">
+          <span><i class="sel"></i>Selected route</span>
+          <span><i class="alt"></i>Other routes</span>
+          <span><i class="full"></i>Closed road</span>
+          <span><i class="lane"></i>Lane closed</span>
+        </div>
+        <p class="note">Schematic prototype map. Road links and travel times are simplified and simulated.</p>
+      </section>
+
+      <section class="card a" aria-labelledby="h-alerts">
+        <h2 id="h-alerts">Closure alerts</h2>
+        <p class="note" style="margin:-4px 0 10px">Example alerts for this prototype. Switch them on or off to see how the routes change. Each alert shows where it came from and how reliable it is.</p>
+        <ul class="alist" id="alerts"></ul>
+      </section>
+
+      <section class="card x" aria-labelledby="h-read">
+        <p class="eyebrow">How reports become alerts</p>
+        <h2 id="h-read">Read a citizen report</h2>
+        <div class="samples" id="samples"></div>
+        <label class="sr" for="report">Citizen report in Indonesian</label>
+        <textarea id="report" lang="id" spellcheck="false"></textarea>
+        <div class="btnrow">
+          <button type="button" class="btn" id="extract">Extract details</button>
+          <button type="button" class="btn ghost" id="addrep" disabled>Add to map</button>
+        </div>
+        <dl class="out" id="out" hidden></dl>
+        <p class="msg" id="outmsg"></p>
+        <p class="note">This demo reads reports with simple rules. Traffic Fixer plans to do this step with a large language model (Anthropic Haiku 5.5, through its API).</p>
+      </section>
+    </div>
+  </main>
+
+  <footer>
+    <div><h3>How it works</h3><p>Collect closure information from official sources and citizen reports. Read each report into road, direction, type and duration. Find the best detour with a shortest-path search on a road graph.</p></div>
+    <div><h3>Responsible use</h3><p>Official sources come first. Every alert shows its source and reliability. Each route comes with a short reason. You choose your own route.</p></div>
+    <div><h3>What is simulated here</h3><p>The map, closures, travel times and congestion levels are made up for this demo. Route reasons are written from templates. The real system uses live data and an LLM.</p></div>
+  </footer>
+</div>
+
+<script>
+(function () {
+  /* ---------- road graph (schematic) ---------- */
+  var N = {
+    cawang:    { n: 'Cawang Interchange', a: 'East Jakarta',    x: 880, y: 420, short: 'Cawang',    lx: 0,   ly: 46,  an: 'middle' },
+    pancoran:  { n: 'Pancoran',           a: 'South Jakarta',   x: 740, y: 425, short: 'Pancoran',  lx: 0,   ly: 46,  an: 'middle' },
+    kuningan:  { n: 'Kuningan',           a: 'South Jakarta',   x: 640, y: 335, short: 'Kuningan',  lx: 22,  ly: 8,   an: 'start', via: 'Kuningan' },
+    dukuhatas: { n: 'Dukuh Atas',         a: 'Central Jakarta', x: 565, y: 205, short: 'Dukuh Atas', lx: 24, ly: -8,  an: 'start', via: 'Sudirman' },
+    semanggi:  { n: 'Semanggi',           a: 'Central Jakarta', x: 415, y: 275, short: 'Semanggi',  lx: 0,   ly: 48,  an: 'middle', via: 'Semanggi' },
+    slipi:     { n: 'Slipi Jaya',         a: 'West Jakarta',    x: 185, y: 205, short: 'Slipi Jaya', lx: -24, ly: 8,  an: 'end' },
+    tendean:   { n: 'Tendean',            a: 'South Jakarta',   x: 610, y: 525, short: 'Tendean',   lx: 0,   ly: 46,  an: 'middle', via: 'Tendean' },
+    blokm:     { n: 'Blok M',             a: 'South Jakarta',   x: 440, y: 545, short: 'Blok M',    lx: 0,   ly: 46,  an: 'middle' },
+    senayan:   { n: 'Senayan',            a: 'Central Jakarta', x: 295, y: 395, short: 'Senayan',   lx: -24, ly: 8,   an: 'end' }
+  };
+  // t = typical minutes now, ft = free-flow minutes, km = length
+  var E = [
+    { id: 'e1',  a: 'cawang',    b: 'pancoran',  road: 'Jl. MT Haryono',               stretch: 'Cawang–Pancoran',     km: 3.5, ft: 6, t: 7, pts: [[880,420],[810,430],[740,425]] },
+    { id: 'e2',  a: 'pancoran',  b: 'kuningan',  road: 'Jl. Gatot Subroto',            stretch: 'Pancoran–Kuningan',   km: 2.2, ft: 5, t: 5, pts: [[740,425],[690,380],[640,335]] },
+    { id: 'e3',  a: 'kuningan',  b: 'semanggi',  road: 'Jl. Gatot Subroto',            stretch: 'Kuningan–Semanggi',   km: 2.8, ft: 5, t: 8, pts: [[640,335],[525,320],[415,275]] },
+    { id: 'e4',  a: 'kuningan',  b: 'dukuhatas', road: 'Jl. HR Rasuna Said',           stretch: 'Kuningan–Dukuh Atas', km: 2.3, ft: 5, t: 6, pts: [[640,335],[610,270],[565,205]] },
+    { id: 'e5',  a: 'dukuhatas', b: 'semanggi',  road: 'Jl. Jenderal Sudirman',        stretch: 'Dukuh Atas–Semanggi', km: 1.6, ft: 4, t: 5, pts: [[565,205],[480,225],[415,275]] },
+    { id: 'e6',  a: 'semanggi',  b: 'slipi',     road: 'Jl. Gatot Subroto–S. Parman',  stretch: 'Semanggi–Slipi',      km: 1.8, ft: 5, t: 7, pts: [[415,275],[300,230],[185,205]] },
+    { id: 'e7',  a: 'pancoran',  b: 'tendean',   road: 'Jl. Mampang Prapatan Raya',    stretch: 'Pancoran–Tendean',    km: 3.0, ft: 5, t: 8, pts: [[740,425],[690,480],[610,525]] },
+    { id: 'e8',  a: 'tendean',   b: 'blokm',     road: 'Jl. Kapten P. Tendean',        stretch: 'Tendean–Blok M',      km: 2.4, ft: 5, t: 7, pts: [[610,525],[520,545],[440,545]] },
+    { id: 'e9',  a: 'blokm',     b: 'senayan',   road: 'Jl. Sisingamangaraja',         stretch: 'Blok M–Senayan',      km: 2.6, ft: 5, t: 7, pts: [[440,545],[360,480],[295,395]] },
+    { id: 'e10', a: 'senayan',   b: 'slipi',     road: 'Jl. Palmerah Barat',           stretch: 'Senayan–Slipi',       km: 2.8, ft: 4, t: 7, pts: [[295,395],[230,300],[185,205]] },
+    { id: 'e11', a: 'senayan',   b: 'semanggi',  road: 'Jl. Jenderal Sudirman',        stretch: 'Senayan–Semanggi',    km: 1.9, ft: 3, t: 5, pts: [[295,395],[360,340],[415,275]] }
+  ];
+  var byId = {}, adj = {};
+  Object.keys(N).forEach(function (k) { adj[k] = []; });
+  E.forEach(function (e) {
+    byId[e.id] = e;
+    var P = e.pts, cx = 2 * P[1][0] - (P[0][0] + P[2][0]) / 2, cy = 2 * P[1][1] - (P[0][1] + P[2][1]) / 2;
+    e.d = 'M' + P[0][0] + ' ' + P[0][1] + 'Q' + cx + ' ' + cy + ' ' + P[2][0] + ' ' + P[2][1];
+    e.mid = P[1];
+    adj[e.a].push(e); adj[e.b].push(e);
+  });
+
+  var DAYS = { senin: 'Monday', selasa: 'Tuesday', rabu: 'Wednesday', kamis: 'Thursday', jumat: 'Friday', "jum'at": 'Friday', sabtu: 'Saturday', minggu: 'Sunday', besok: 'tomorrow', 'hari ini': 'today', 'malam ini': 'tonight' };
+  var REL = ['', 'Low', 'Medium', 'High'];
+  var LETTERS = ['A', 'B', 'C'];
+
+  var S = {
+    from: 'cawang', to: 'slipi', sel: 0, uid: 0, parsed: null,
+    closures: [
+      { id: 'c1', edge: 'e3', kind: 'full', penalty: 0, reason: 'Road repair', until: 'Friday', source: 'Dishub DKI Jakarta', official: true, rel: 3, on: true },
+      { id: 'c2', edge: 'e7', kind: 'lane', penalty: 4, reason: 'Cable trench works', until: 'tomorrow', source: 'Jakarta CRM report', official: false, rel: 2, on: false },
+      { id: 'c3', edge: 'e9', kind: 'lane', penalty: 3, reason: 'Road surface repair', until: 'Sunday', source: 'Community forum post', official: false, rel: 1, on: false }
+    ]
+  };
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+
+  /* ---------- routing ---------- */
+  function enumerate(from, to) {
+    var res = [], seen = {}, path = [];
+    seen[from] = true;
+    (function dfs(n) {
+      if (n === to) { res.push(path.slice()); return; }
+      adj[n].forEach(function (e) {
+        var m = e.a === n ? e.b : e.a;
+        if (seen[m]) return;
+        seen[m] = true; path.push({ e: e, to: m });
+        dfs(m);
+        path.pop(); delete seen[m];
+      });
+    })(from);
+    return res;
+  }
+
+  function compute() {
+    var full = {}, lane = {};
+    S.closures.forEach(function (c) {
+      if (!c.on) return;
+      if (c.kind === 'full') full[c.edge] = true; else lane[c.edge] = (lane[c.edge] || 0) + c.penalty;
+    });
+    var out = { routes: [], usual: null, affected: [], lane: lane };
+    if (S.from === S.to) return out;
+    var paths = enumerate(S.from, S.to);
+    function build(p, withC) {
+      var edges = p.map(function (s) { return s.e; });
+      var nodes = [S.from].concat(p.map(function (s) { return s.to; }));
+      var time = 0, km = 0, ft = 0;
+      edges.forEach(function (e) { time += e.t + (withC ? (lane[e.id] || 0) : 0); km += e.km; ft += e.ft; });
+      var labels = nodes.slice(1, -1).map(function (k) { return N[k].via; }).filter(Boolean).slice(0, 2);
+      return { edges: edges, nodes: nodes, time: time, km: km, ft: ft, ratio: time / ft, name: labels.length ? labels.join('–') : 'Direct' };
+    }
+    paths.forEach(function (p) {
+      var r = build(p, false);
+      if (!out.usual || r.time < out.usual.time || (r.time === out.usual.time && r.km < out.usual.km)) out.usual = r;
+    });
+    var cand = paths.filter(function (p) { return !p.some(function (s) { return full[s.e.id]; }); })
+      .map(function (p) { return build(p, true); })
+      .sort(function (a, b) { return a.time - b.time || a.km - b.km; });
+    cand.forEach(function (r) {
+      if (out.routes.length >= 3) return;
+      var ids = {}; r.edges.forEach(function (e) { ids[e.id] = 1; });
+      var ok = out.routes.every(function (q) {
+        var qi = {}, inter = 0, uni = 0, k;
+        q.edges.forEach(function (e) { qi[e.id] = 1; });
+        for (k in ids) { if (qi[k]) inter++; }
+        uni = Object.keys(ids).length + Object.keys(qi).length - inter;
+        return inter / uni <= 0.5;
+      });
+      if (ok) out.routes.push(r);
+    });
+    out.affected = S.closures.filter(function (c) {
+      return c.on && out.usual && out.usual.edges.some(function (e) { return e.id === c.edge; });
+    });
+    return out;
+  }
+
+  /* ---------- text helpers ---------- */
+  function roadList(cs) {
+    var seen = {}, names = [];
+    cs.forEach(function (c) { var e = byId[c.edge], n = e.road + ' (' + e.stretch + ')'; if (!seen[n]) { seen[n] = 1; names.push(n); } });
+    return names.join(' and ');
+  }
+  function congLabel(ratio) {
+    if (ratio < 1.3) return ['light', 'Light traffic'];
+    if (ratio < 1.5) return ['moderate', 'Moderate traffic'];
+    return ['heavy', 'Heavy traffic'];
+  }
+  function explain(R, r, i) {
+    var best = R.routes[0], s = '';
+    if (i === 0) {
+      if (R.affected.length) {
+        s = 'Avoids the closure on ' + roadList(R.affected) + '.';
+        if (r.time > R.usual.time) s += ' Adds ' + (r.time - R.usual.time) + ' min to your usual route, but it is the fastest way around.';
+      } else {
+        s = 'Fastest route right now. No closures on it.';
+      }
+      if (R.routes[1] && r.ratio < R.routes[1].ratio - 0.02) s += ' Traffic on this route is lighter than on the others.';
+    } else {
+      var dt = r.time - best.time, dk = r.km - best.km;
+      s = (dt > 0 ? dt + ' min slower than Route ' + LETTERS[0] : 'About the same time as Route ' + LETTERS[0]);
+      if (dk > 0.05) s += ' and ' + dk.toFixed(1) + ' km longer'; else if (dk < -0.05) s += ', though ' + Math.abs(dk).toFixed(1) + ' km shorter';
+      s += '.';
+      if (r.ratio < best.ratio - 0.02) s += ' Traffic on it is lighter.';
+    }
+    var hits = S.closures.filter(function (c) { return c.on && c.kind === 'lane' && r.edges.some(function (e) { return e.id === c.edge; }); });
+    if (hits.length) s += ' Passes a lane closure on ' + roadList(hits) + ' (' + hits.reduce(function (a, c) { return a + c.penalty; }, 0) + ' min included).';
+    return s;
+  }
+
+  /* ---------- rendering ---------- */
+  var SVG = 'http://www.w3.org/2000/svg';
+  function buildBase() {
+    var svg = $('map'), h = '<rect class="bg" width="1000" height="620"/>';
+    for (var x = 100; x < 1000; x += 100) h += '<line class="grid" x1="' + x + '" y1="0" x2="' + x + '" y2="620"/>';
+    for (var y = 100; y < 620; y += 100) h += '<line class="grid" x1="0" y1="' + y + '" x2="1000" y2="' + y + '"/>';
+    h += '<path class="river" d="M840 -10C800 120 860 250 830 330S800 520 850 640"/>';
+    h += '<ellipse class="park" cx="500" cy="430" rx="80" ry="48"/><ellipse class="park" cx="120" cy="360" rx="70" ry="50"/><ellipse class="park" cx="330" cy="120" rx="90" ry="40"/>';
+    E.forEach(function (e) { h += '<path class="road" d="' + e.d + '"><title>' + esc(e.road + ' (' + e.stretch + ')') + '</title></path>'; });
+    h += '<g id="ov"></g><g id="nodes"></g>';
+    svg.innerHTML = h;
+  }
+
+  function drawMap(R) {
+    var h = '', routes = R.routes;
+    routes.forEach(function (r, i) { if (i !== S.sel) r.edges.forEach(function (e) { h += '<path class="ov alt" d="' + e.d + '"/>'; }); });
+    if (routes[S.sel]) routes[S.sel].edges.forEach(function (e) { h += '<path class="ov sel" d="' + e.d + '"/>'; });
+    S.closures.forEach(function (c) {
+      if (!c.on) return;
+      var e = byId[c.edge];
+      h += '<path class="ov ' + c.kind + '" d="' + e.d + '"/>';
+    });
+    S.closures.forEach(function (c) {
+      if (!c.on) return;
+      var e = byId[c.edge], m = e.mid;
+      h += '<g transform="translate(' + m[0] + ' ' + m[1] + ')"><title>' + esc((c.kind === 'full' ? 'Closed: ' : 'Lane closed: ') + e.road + ' (' + e.stretch + ')') + '</title>';
+      if (c.kind === 'full') h += '<circle r="19" class="mk-full"/><rect class="mk-bar" x="-10" y="-4" width="20" height="8" rx="2"/>';
+      else h += '<circle r="19" class="mk-lane"/><text class="mk-bang" y="8">!</text>';
+      h += '</g>';
+    });
+    $('ov').innerHTML = h;
+
+    var nh = '';
+    Object.keys(N).forEach(function (k) {
+      var n = N[k], end = (k === S.from || k === S.to);
+      if (k === S.from) {
+        nh += '<g transform="translate(' + n.x + ' ' + n.y + ')"><path class="pin" d="M0 0C-20-24-27-34-27-48a27 27 0 0 1 54 0c0 14-7 24-27 48z"/><circle class="pin-in" cy="-48" r="9"/></g>';
+      } else if (k === S.to) {
+        nh += '<circle class="dest" cx="' + n.x + '" cy="' + n.y + '" r="13"/>';
+      } else {
+        nh += '<circle class="dot" cx="' + n.x + '" cy="' + n.y + '" r="8"/>';
+      }
+      nh += '<text class="lbl' + (end ? ' end' : '') + '" x="' + (n.x + n.lx) + '" y="' + (n.y + n.ly) + '" text-anchor="' + n.an + '">' + esc(n.short) + '</text>';
+    });
+    $('nodes').innerHTML = nh;
+  }
+
+  var ICON_NO = '<svg width="18" height="18" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" fill="var(--closed)"/><rect x="4.5" y="8.2" width="11" height="3.6" rx="1" fill="#fff"/></svg>';
+
+  function render() {
+    var R = compute(), routes = R.routes;
+    if (S.sel >= routes.length) S.sel = 0;
+
+    // banner
+    var b = $('banner'), bh = '';
+    if (S.from === S.to) {
+      b.className = 'banner b';
+      bh = '<p class="t">Pick two different places</p><p>Choose a start and a destination to see routes.</p>';
+    } else if (R.affected.length) {
+      var full = R.affected.some(function (c) { return c.kind === 'full'; });
+      b.className = 'banner b alert';
+      var names = roadList(R.affected);
+      bh = '<p class="t">' + ICON_NO + '<span>' + (full ? names + ' is closed on your usual route' : 'Lane closure on your usual route') + '</span></p>' +
+        '<p>' + R.affected.map(function (c) { return esc(c.reason) + ' until ' + esc(c.until) + ', ' + esc(c.source); }).join('; ') +
+        '. Your usual route takes ' + R.usual.time + ' min when it is open.</p>';
+    } else {
+      b.className = 'banner b';
+      bh = '<p class="t">No closures on your usual route</p><p>Usual trip: ' + R.usual.time + ' min, ' + R.usual.km.toFixed(1) + ' km.' + (S.closures.some(function (c) { return c.on; }) ? ' Other active alerts are not on this trip.' : '') + '</p>';
+    }
+    b.innerHTML = bh;
+
+    // routes
+    var rh = '';
+    if (S.from === S.to) {
+      rh = '<p class="empty">No routes yet.</p>';
+    } else if (!routes.length) {
+      rh = '<p class="empty">No open route found with the closures that are switched on.</p>';
+    } else {
+      routes.forEach(function (r, i) {
+        var c = congLabel(r.ratio), extra = r.km - R.usual.km;
+        var tag = i === 0 ? (R.affected.length ? 'Best detour' : 'Fastest') : 'Alternative';
+        rh += '<button type="button" class="route" data-i="' + i + '" aria-pressed="' + (i === S.sel) + '">' +
+          '<span class="top"><span><span class="nm">Route ' + LETTERS[i] + ' · via ' + esc(r.name) + '</span><br><span class="tag">' + tag + '</span></span>' +
+          '<span class="time">' + r.time + '<small>min</small></span></span>' +
+          '<span class="meta"><span>' + r.km.toFixed(1) + ' km</span><span>' + (Math.abs(extra) < 0.05 ? 'Same distance as usual' : (extra > 0 ? '+' : '−') + Math.abs(extra).toFixed(1) + ' km vs usual') + '</span><span class="pill ' + c[0] + '">' + c[1] + '</span></span>' +
+          '<span class="why" style="display:block">' + esc(explain(R, r, i)) + '</span></button>';
+      });
+    }
+    $('routes').innerHTML = rh;
+
+    // summary + aria
+    var sel = routes[S.sel];
+    $('summary').textContent = sel ? sel.time + ' min · ' + sel.km.toFixed(1) + ' km' : '—';
+    $('summary').hidden = !sel;
+    var closed = S.closures.filter(function (c) { return c.on; }).map(function (c) { return byId[c.edge].road + ' ' + byId[c.edge].stretch; });
+    $('map').setAttribute('aria-label', 'Schematic map from ' + N[S.from].n + ' to ' + N[S.to].n + (sel ? '. Selected route via ' + sel.name + ', ' + sel.time + ' minutes.' : '.') + (closed.length ? ' Closed or restricted: ' + closed.join(', ') + '.' : ''));
+    drawMap(R);
+
+    // alerts
+    var ah = '';
+    S.closures.forEach(function (c) {
+      var e = byId[c.edge], onTrip = R.usual && R.usual.edges.some(function (x) { return x.id === c.edge; }) && c.on;
+      ah += '<li><input type="checkbox" id="cl-' + c.id + '" data-id="' + c.id + '"' + (c.on ? ' checked' : '') + '>' +
+        '<div><label for="cl-' + c.id + '" class="road-nm">' + esc(e.road) + ' <span class="stretch">' + esc(e.stretch) + '</span></label>' +
+        '<p class="line2">' + (c.kind === 'full' ? 'Fully closed' : 'One lane closed, +' + c.penalty + ' min') + ' · ' + esc(c.reason) + ' · until ' + esc(c.until) + '</p>' +
+        '<div class="badges"><span class="badge ' + (c.official ? 'official' : 'citizen') + '">' + (c.official ? 'Official data' : 'Citizen report') + '</span>' +
+        '<span class="rel"><span class="meter" aria-hidden="true">' + [1, 2, 3].map(function (n) { return '<i' + (n <= c.rel ? ' class="on"' : '') + '></i>'; }).join('') + '</span>' + REL[c.rel] + ' reliability</span>' +
+        '<span class="rel">Source: ' + esc(c.source) + '</span>' + (onTrip ? '<span class="badge trip">On your trip</span>' : '') + '</div></div></li>';
+    });
+    $('alerts').innerHTML = ah;
+  }
+
+  /* ---------- report reading (demo rules) ---------- */
+  var ALIASES = [['gatot subroto', 'e3'], ['mampang', 'e7'], ['sisingamangaraja', 'e9'], ['tendean', 'e8'], ['sudirman', 'e5'], ['rasuna', 'e4'], ['haryono', 'e1'], ['palmerah', 'e10'], ['parman', 'e6']];
+  var TYPES = [['perbaikan', 'Road repair'], ['galian', 'Utility excavation'], ['ambles', 'Road collapse'], ['banjir', 'Flooding'], ['pohon tumbang', 'Fallen tree'], ['kerja bakti', 'Community event'], ['kecelakaan', 'Accident'], ['pembangunan', 'Construction'], ['proyek', 'Construction'], ['acara', 'Event']];
+  var SAMPLES = [
+    'Jl. Gatot Subroto arah Slipi ditutup sementara, ada perbaikan jalan sampai Jumat.',
+    'Jl. Mampang Prapatan Raya lajur kiri ditutup, ada galian kabel sampai besok.',
+    'Jl. Kebon Sirih ditutup, ada kerja bakti sampai Minggu.'
+  ];
+
+  function parseReport(text) {
+    var s = text.trim(), low = s.toLowerCase();
+    var rm = s.match(/\bJl(?:n)?\.?\s+(.+?)(?=\s+(?:arah|ditutup|tutup|ada|lajur|jalur|sampai|hingga|karena|akibat|menuju|dari|sedang)\b|,|$)/i);
+    var road = rm ? rm[1].replace(/[.\s]+$/, '') : '';
+    var dm = s.match(/\barah\s+([A-Za-z]+(?:\s[A-Z][a-z]+)?)/);
+    var type = '';
+    TYPES.some(function (t) { if (low.indexOf(t[0]) > -1) { type = t[1]; return true; } });
+    var kind = /\b(lajur|jalur)\b/.test(low) ? 'lane' : (/tutup/.test(low) ? 'full' : '');
+    var um = low.match(/(?:sampai|hingga)\s+([a-z' ]+?)(?=[,.]|$)/);
+    var until = '';
+    if (um) { var w = um[1].trim(); until = DAYS[w] || w; }
+    var dur = s.match(/selama\s+(\d+\s+\w+)/i);
+    var edge = '';
+    ALIASES.some(function (a) { if (low.indexOf(a[0]) > -1) { edge = a[1]; return true; } });
+    return { road: road, dir: dm ? dm[1] : '', type: type, kind: kind, until: until, dur: dur ? dur[1] : '', edge: edge };
+  }
+
+  function showParsed(p) {
+    var rows = [
+      ['Road', p.road || 'Not found'],
+      ['Direction', p.dir ? 'toward ' + p.dir : 'Not stated'],
+      ['Type of work', p.type || 'Not stated'],
+      ['Closure', p.kind === 'lane' ? 'One lane closed' : (p.kind === 'full' ? 'Road closed' : 'Unclear')],
+      ['Duration', p.until ? 'until ' + p.until : (p.dur ? p.dur : 'Not stated')],
+      ['On the map', p.edge ? byId[p.edge].road + ' (' + byId[p.edge].stretch + ')' : 'Road is not on the prototype map']
+    ];
+    var o = $('out');
+    o.innerHTML = rows.map(function (r) { return '<dt>' + esc(r[0]) + '</dt><dd>' + esc(r[1]) + '</dd>'; }).join('');
+    o.hidden = false;
+    var existing = p.edge && S.closures.filter(function (c) { return c.edge === p.edge; })[0];
+    var btn = $('addrep');
+    btn.disabled = !p.edge || !p.kind || (existing && existing.on);
+    var m = '';
+    if (!p.edge) m = 'This road is not part of the prototype map, so it cannot be added.';
+    else if (!p.kind) m = 'The report does not say whether the road is closed.';
+    else if (existing && existing.on) m = 'This road is already on the map as an alert.';
+    else if (existing) m = 'A matching alert exists. Add to map switches it on.';
+    else m = 'Citizen reports start with low reliability until an official source confirms them.';
+    $('outmsg').textContent = m;
+    S.parsed = p;
+  }
+
+  function addReport() {
+    var p = S.parsed;
+    if (!p || !p.edge || !p.kind) return;
+    var existing = S.closures.filter(function (c) { return c.edge === p.edge; })[0];
+    if (existing) { existing.on = true; }
+    else {
+      S.uid += 1;
+      S.closures.push({ id: 'u' + S.uid, edge: p.edge, kind: p.kind, penalty: 3, reason: p.type || 'Reported closure', until: p.until || 'not stated', source: 'Citizen report (entered above)', official: false, rel: 1, on: true });
+    }
+    $('addrep').disabled = true;
+    $('outmsg').textContent = 'Added to the map and the alert list.';
+    render();
+  }
+
+  /* ---------- wiring ---------- */
+  function fillSelect(sel, val) {
+    sel.innerHTML = Object.keys(N).map(function (k) { return '<option value="' + k + '"' + (k === val ? ' selected' : '') + '>' + esc(N[k].n + ', ' + N[k].a) + '</option>'; }).join('');
+  }
+  fillSelect($('from'), S.from);
+  fillSelect($('to'), S.to);
+  $('from').addEventListener('change', function (e) { S.from = e.target.value; S.sel = 0; render(); });
+  $('to').addEventListener('change', function (e) { S.to = e.target.value; S.sel = 0; render(); });
+  $('swap').addEventListener('click', function () {
+    var t = S.from; S.from = S.to; S.to = t; S.sel = 0;
+    $('from').value = S.from; $('to').value = S.to; render();
+  });
+  $('routes').addEventListener('click', function (e) {
+    var b = e.target.closest('.route'); if (!b) return;
+    S.sel = +b.getAttribute('data-i'); render();
+  });
+  $('alerts').addEventListener('change', function (e) {
+    var id = e.target.getAttribute('data-id'); if (!id) return;
+    S.closures.forEach(function (c) { if (c.id === id) c.on = e.target.checked; });
+    S.sel = 0; render();
+    var again = $('cl-' + id); if (again) again.focus();
+  });
+
+  $('samples').innerHTML = SAMPLES.map(function (t, i) { return '<button type="button" class="chip" data-s="' + i + '">Example ' + (i + 1) + '</button>'; }).join('');
+  $('samples').addEventListener('click', function (e) {
+    var b = e.target.closest('.chip'); if (!b) return;
+    $('report').value = SAMPLES[+b.getAttribute('data-s')];
+    showParsed(parseReport($('report').value));
+  });
+  $('report').value = SAMPLES[0];
+  $('extract').addEventListener('click', function () { showParsed(parseReport($('report').value)); });
+  $('addrep').addEventListener('click', addReport);
+
+  buildBase();
+  render();
+  showParsed(parseReport($('report').value));
+})();
+</script>
